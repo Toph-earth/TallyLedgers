@@ -970,24 +970,55 @@ if df_pg_raw is not None and df_bank_raw is not None:
 
         active_gt = ground_truth
         if gt_file:
-            gt_df = pd.read_csv(gt_file)
+            # keep_default_na=False: blank cells stay "" instead of becoming NaN
+            # (pandas also turns the literal text "None" into NaN by default).
+            gt_df = pd.read_csv(gt_file, dtype=str, keep_default_na=False)
             gt_df.columns = gt_df.columns.str.strip()
             active_gt = gt_df.to_dict(orient="records")
 
         if active_gt:
-            metrics_summary, df_accuracy = PerformanceMetricsEvaluator.evaluate(
-                matches, active_gt, start_time=0, end_time=execution_time
-            )
+            metrics_summary, df_accuracy = None, None
+            try:
+                metrics_summary, df_accuracy = PerformanceMetricsEvaluator.evaluate(
+                    matches, active_gt, start_time=0, end_time=execution_time
+                )
+            except ValueError as err:
+                st.error(str(err))
 
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Precision", f"{metrics_summary['precision_pct']}%")
-            c2.metric("Recall", f"{metrics_summary['recall_pct']}%")
-            c3.metric("F1-Score", f"{metrics_summary['f1_score']}")
-            c4.metric("False Positive Rate", f"{metrics_summary['fpr_pct']}%")
+            if metrics_summary is not None:
+                if metrics_summary.get("unlabelled"):
+                    st.warning(
+                        f"{metrics_summary['unlabelled']} transactions in this run have no row in the ground truth "
+                        "and were NOT scored. Check that the ground truth matches the uploaded batch."
+                    )
+                if metrics_summary.get("gt_rows_not_in_run"):
+                    st.warning(
+                        f"{metrics_summary['gt_rows_not_in_run']} ground-truth rows refer to transactions that are "
+                        "not in this run. Wrong batch?"
+                    )
+                if metrics_summary.get("duplicate_gt_ids"):
+                    st.warning(
+                        f"{metrics_summary['duplicate_gt_ids']} duplicate transaction_ids in the ground truth "
+                        "(the last one wins)."
+                    )
 
-            render_inline_toolbar_header("Accuracy Evaluation Results", df_accuracy, "accuracy.csv", "accuracy")
-            styled_accuracy = df_accuracy.style.apply(highlight_ground_truth_failures, axis=1)
-            st.dataframe(styled_accuracy, use_container_width=True)
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Precision", f"{metrics_summary['precision_pct']}%")
+                c2.metric("Recall", f"{metrics_summary['recall_pct']}%")
+                c3.metric("F1-Score", f"{metrics_summary['f1_score']}")
+                c4.metric("False Positive Rate", f"{metrics_summary['fpr_pct']}%")
+                st.caption(
+                    f"Scored {metrics_summary['scored']} transactions: "
+                    f"{metrics_summary['tp']} correct matches, "
+                    f"{metrics_summary['tn']} correct non-matches, "
+                    f"{metrics_summary['fn_missed']} missed, "
+                    f"{metrics_summary['wrong_match']} matched to the wrong bank id, "
+                    f"{metrics_summary['fp_spurious']} matched when no match exists."
+                )
+
+                render_inline_toolbar_header("Accuracy Evaluation Results", df_accuracy, "accuracy.csv", "accuracy")
+                styled_accuracy = df_accuracy.style.apply(highlight_ground_truth_failures, axis=1)
+                st.dataframe(styled_accuracy, use_container_width=True)
 
     with tab5:
         render_inline_toolbar_header(f"Normalized PG Feed ({base_curr_choice})", norm_pg, "normalized_pg.csv", "norm_pg")
